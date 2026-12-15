@@ -1,60 +1,113 @@
 # Autonomous DevOps Engineer
 
 [![CI](https://github.com/Blessed4rea1/autonomous-devops-engineer/actions/workflows/ci.yml/badge.svg)](https://github.com/Blessed4rea1/autonomous-devops-engineer/actions/workflows/ci.yml)
-![Python](https://img.shields.io/badge/python-3.10%2B-blue) ![Docker](https://img.shields.io/badge/docker-multi--stage-2496ED) ![License](https://img.shields.io/badge/license-MIT-green)
+![Python](https://img.shields.io/badge/python-3.10%2B-blue) ![Kubernetes](https://img.shields.io/badge/kubernetes-kind%20e2e-326CE5) ![Helm](https://img.shields.io/badge/helm-v3-0F1689) ![Terraform](https://img.shields.io/badge/terraform-AWS%20ECS-7B42BC) ![Coverage](https://img.shields.io/badge/coverage-%E2%89%A585%25-brightgreen) ![License](https://img.shields.io/badge/license-MIT-green)
 
-An agent that does the routine work of a DevOps engineer. Point it at a repository and it
-**detects the stack, installs, builds and tests the project, diagnoses failures from the logs,
-applies safe fixes, finds flaky tests**, and then generates a hardened **Dockerfile, CI/CD
-workflow and docker-compose file**. It ends with a deployment-readiness verdict.
+An agent that does the routine work of a platform engineer. Point it at a repository and it
+**detects the stack, builds and tests it, diagnoses failures from the logs, repairs what it safely
+can, and identifies flaky tests**. It then generates a full, hardened delivery path:
+
+**Dockerfile → GitHub Actions CI/CD → Kubernetes manifests → Helm chart → Terraform for AWS ECS Fargate**
+
+Each generated asset is **proven in CI, not just generated**. Every push builds the example service
+from the generated Dockerfile, deploys it to a real Kubernetes cluster (kind) with the generated Helm
+chart, smoke-tests it, verifies its security context, and then ships a deliberately broken release to
+prove the release rolls back with zero downtime.
 
 ## The loop
 ```
- detect ─▶ install ─▶ test ──pass──▶ generate Dockerfile + GitHub Actions + compose ─▶ READY
-                        │
-                      fail
+ detect ─▶ install ─▶ test ──pass──▶ generate: Docker · CI/CD · K8s · Helm · Terraform ─▶ READY
+                        │                                                │
+                      fail                                    --apply ──▶ PR via auto-fix workflow
                         ▼
-                    diagnose logs ──▶ auto-fixable? ──yes──▶ patch (scratch copy) ─▶ re-test
-                        │                   no
-                        ▼                   ▼
-                  test failure? ──▶ rerun ×3 → flaky / real ──▶ BLOCKED + root-cause report
+            deterministic log diagnosis ──no match──▶ optional LLM fallback (secrets redacted)
+                        │
+              auto-fixable? ──yes──▶ patch scratch copy ─▶ reinstall ─▶ re-test (bounded)
+                        │ no
+              failing tests ─▶ rerun ×3 ─▶ flaky vs real ─▶ BLOCKED + root-cause report
+                                                                   │
+                                              Prometheus metrics (textfile / Pushgateway)
 ```
-The agent works on a **scratch copy** of the repository. Your source tree is never modified (this is covered by a test).
 
-## Capabilities
-| Area | Details |
+## What CI proves on every push
+| Job | Proof |
 |---|---|
-| Stack detection | Python (requirements / pyproject), Node (package.json), Go (go.mod); entrypoint and port discovery |
-| Log diagnosis | Missing dependency (with import→pip name mapping, e.g. `yaml`→`pyyaml`), syntax error, import/API drift, port in use, OOM / exit 137, permission denied, network, timeout, failing tests |
-| Self-healing | `--auto-fix` adds a missing dependency, reinstalls and re-tests (bounded iterations) |
-| Flakiness | Re-runs each failing test 3×; tests that pass intermittently are listed for quarantine |
-| Pipeline generation | Multi-stage, non-root Dockerfile with HEALTHCHECK; GitHub Actions test → build → push to GHCR with layer caching; compose file with memory limits |
+| `test` | ruff lint, 35 unit tests, **coverage gate ≥ 85%** (currently ~91%), agent dogfooding |
+| `dockerfile-lint` | hadolint passes on the generated Dockerfile at warning level |
+| `kubernetes-validate` | `kubeconform -strict` on raw manifests and the rendered chart; `helm lint --strict` |
+| `terraform-validate` | `terraform fmt -check`, `init`, `validate` on the generated AWS module |
+| `security-scan` | Trivy misconfiguration scan across Dockerfile, Kubernetes, Helm and Terraform |
+| `e2e-kind` | Build image → Trivy image scan → kind cluster → `helm install --wait` → UID 10001 and read-only root FS checked inside the pod → `helm test` → `/healthz` + `/metrics` through the Service → **broken upgrade with `--atomic` rolls back, 2/2 replicas stay available** |
+| `agent-image` | The agent runs containerised; on `main` it is published to GHCR |
+
+## Generated assets: hardening by default
+| Asset | Notable choices |
+|---|---|
+| **Dockerfile** | Multi-stage, slim base, non-root UID 10001, HTTP HEALTHCHECK, `.dockerignore` that keeps `.env`, keys and `.git` out |
+| **GitHub Actions** | test → build → push to GHCR with Buildx layer caching, least-privilege `permissions` |
+| **Kubernetes** | Pod Security *restricted* profile: `runAsNonRoot`, read-only root FS, drop ALL caps, seccomp RuntimeDefault, no SA token. Requests/limits, readiness/liveness probes, `maxUnavailable: 0`, HPA, PDB, default-deny NetworkPolicy, Prometheus scrape annotations |
+| **Helm chart** | All of the above, parameterised; toggles for HPA, PDB and NetworkPolicy; a `helm test` smoke-test hook |
+| **Terraform (AWS)** | ECR (immutable tags, scan on push, lifecycle policy), ECS Fargate in private subnets, ALB with **TLS 1.3 policy + HTTP→HTTPS redirect** when a certificate is set, task SG reachable only from the ALB, **deployment circuit breaker with rollback**, Container Insights, log retention, CPU target-tracking autoscaling |
 
 ## Quick start
 ```bash
 pip install -e .[dev]
-python -m devops_agent run examples/healthy_app --out generated/   # READY + deployment assets
-python -m devops_agent run examples/broken_app                     # BLOCKED: missing 'tabulate'
-python -m devops_agent run examples/broken_app --auto-fix          # fixes itself → READY
-python -m devops_agent run examples/flaky_app                      # flags the flaky test
-python -m devops_agent diagnose path/to/ci.log                     # analyse any CI log
-docker build -t devops-agent . && docker run -v $PWD:/repo devops-agent run /repo
+python -m devops_agent run examples/healthy_app --out generated/            # READY + all assets
+python -m devops_agent run examples/broken_app --auto-fix                    # fixes itself → READY
+python -m devops_agent run examples/broken_app --auto-fix --apply            # writes the fix into the repo
+python -m devops_agent run examples/flaky_app                                # flags the flaky test
+python -m devops_agent generate examples/healthy_app --image ghcr.io/me/inventory --targets helm,terraform
+python -m devops_agent diagnose path/to/ci.log
+python -m devops_agent run . --metrics-file agent.prom --pushgateway http://pushgateway:9091
 ```
 The exit code is `0` when the project is ready and `1` when it's blocked, so the agent can act as a pipeline gate.
 
-## Example: self-healing run
-| Step | Result |
-|---|---|
-| install-0 | pass |
-| test-1 | FAIL: `ModuleNotFoundError: No module named 'tabulate'` |
-| install-fix-1 | pass (agent added `tabulate`) |
-| test-2 | pass → **READY TO DEPLOY** |
+### Deploy what it generates
+```bash
+# Kubernetes
+helm install inventory generated/deploy/helm/inventory --set image.tag=$GIT_SHA
+# AWS
+cd generated/deploy/terraform && cp terraform.tfvars.example terraform.tfvars   # fill in VPC/subnets
+terraform init && terraform plan
+```
+
+## Auto-fix pull requests
+`.github/workflows/autofix.yml` runs the agent with `--auto-fix --apply`. If it repairs the build or
+adds missing deployment assets, it opens a PR with the changes and the readiness report as the PR body.
+Hand-written files are never overwritten. To enable it, turn on *Settings → Actions → General →
+Allow GitHub Actions to create and approve pull requests*, then run it from the Actions tab.
+
+## Observability
+- `--metrics-file` / `--pushgateway` export `devops_agent_ready`, per-step durations, diagnosed
+  failure categories, flaky-test and auto-fix counts. Across many repos this shows which failures recur.
+- The example service exposes `/healthz` and a Prometheus `/metrics` counter, which the generated
+  pod annotations scrape.
+
+## Optional LLM fallback
+When no deterministic rule matches a log, the agent can ask any OpenAI-compatible endpoint
+(OpenAI, Ollama, vLLM) for a root cause. Set `DEVOPS_AGENT_LLM_URL`, `DEVOPS_AGENT_LLM_MODEL`
+and `DEVOPS_AGENT_LLM_KEY`. Only the log tail is sent, with tokens, keys and passwords redacted.
+LLM answers are capped below rule confidence, and network errors never break the pipeline.
+
+## Project layout
+```
+devops_agent/
+  agent.py      orchestration loop, scratch-copy isolation, apply mode
+  detect.py     stack / entrypoint / port detection
+  diagnose.py   deterministic log classifier
+  llm.py        optional OpenAI-compatible fallback + secret redaction
+  pipeline.py   Dockerfile, .dockerignore, GitHub Actions, compose
+  k8s.py        hardened manifests + Helm chart
+  terraform.py  AWS ECS Fargate root module
+  metrics.py    Prometheus exposition + Pushgateway
+examples/       healthy, broken (missing dependency) and flaky demo apps
+```
 
 ## Roadmap
-- [ ] LLM fallback for logs that no pattern matches (pluggable provider)
-- [ ] Kubernetes manifests + Helm chart generation
-- [ ] Terraform for a cloud target (AWS ECS / GCP Cloud Run)
-- [ ] Open a pull request with the generated fix via the GitHub API
+- [ ] Argo CD Application + GitOps promotion between environments
+- [ ] OpenTelemetry tracing for the example service
+- [ ] GCP Cloud Run Terraform target
+- [ ] SBOM (Syft) + image signing (cosign) in the generated pipeline
 
 ## License
 MIT © Anfal Mohamoud

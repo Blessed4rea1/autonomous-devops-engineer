@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import List, Optional
 
 
 @dataclass
@@ -12,7 +11,7 @@ class Diagnosis:
     summary: str
     suggestion: str
     confidence: float
-    evidence: List[str] = field(default_factory=list)
+    evidence: list[str] = field(default_factory=list)
     auto_fixable: bool = False
     data: dict = field(default_factory=dict)
 
@@ -45,12 +44,12 @@ _PIP_NAMES = {"yaml": "pyyaml", "cv2": "opencv-python", "PIL": "pillow", "sklear
               "bs4": "beautifulsoup4", "dateutil": "python-dateutil"}
 
 
-def failed_tests(log: str) -> List[str]:
+def failed_tests(log: str) -> list[str]:
     return [m[1] for m in _FAILED_TEST.finditer(log)]
 
 
-def diagnose(log: str) -> List[Diagnosis]:
-    out: List[Diagnosis] = []
+def diagnose(log: str) -> list[Diagnosis]:
+    out: list[Diagnosis] = []
     for cat, rx, summary, suggestion, conf, fixable in PATTERNS:
         m = re.search(rx, log, re.S if cat == "syntax_error" else 0)
         if not m:
@@ -74,6 +73,6 @@ def diagnose(log: str) -> List[Diagnosis]:
     return sorted(out, key=lambda d: -d.confidence)
 
 
-def primary(log: str) -> Optional[Diagnosis]:
+def primary(log: str) -> Diagnosis | None:
     ds = diagnose(log)
     return ds[0] if ds else None

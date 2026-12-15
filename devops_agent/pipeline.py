@@ -105,6 +105,7 @@ jobs:
 
 
 def compose(p: ProjectProfile, name: str = "app") -> str:
+    """docker-compose for local runs, with restart policy and a memory cap."""
     ports = f"\n    ports:\n      - \"{p.port}:{p.port}\"" if p.port else ""
     return f"""services:
   {name}:
@@ -115,3 +116,11 @@ def compose(p: ProjectProfile, name: str = "app") -> str:
         limits:
           memory: 512M
 """
+
+
+def dockerignore(p: ProjectProfile) -> str:
+    """Keep secrets, VCS data and build junk out of the image and the build context."""
+    common = [".git", ".github", "**/__pycache__", "*.pyc", ".pytest_cache", ".venv", "venv",
+              ".env", "*.env", "*.pem", "*.key", "deploy/", "Dockerfile", "docker-compose.yml"]
+    extra = {"node": ["node_modules", "npm-debug.log"], "go": ["bin/"]}.get(p.language, [])
+    return "\n".join(common + extra) + "\n"

@@ -5,7 +5,6 @@ import json
 import os
 import re
 from dataclasses import dataclass, field
-from typing import List, Optional
 
 
 @dataclass
@@ -13,10 +12,10 @@ class ProjectProfile:
     root: str
     language: str                       # python | node | go | unknown
     version: str                        # runtime version to target
-    install: List[List[str]] = field(default_factory=list)
-    test: List[str] = field(default_factory=list)
-    entrypoint: Optional[str] = None
-    port: Optional[int] = None
+    install: list[list[str]] = field(default_factory=list)
+    test: list[str] = field(default_factory=list)
+    entrypoint: str | None = None
+    port: int | None = None
     has_dockerfile: bool = False
 
 

@@ -1,7 +1,25 @@
 name: CI
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  APP: inventory
+  KUBECONFORM_VERSION: v0.6.7
+
 jobs:
+  # ---------------------------------------------------------------- unit
   test:
+    name: lint + unit tests (py${{ matrix.python-version }})
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -11,15 +29,182 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
+          cache: pip
       - run: pip install -e .[dev]
-      - run: pytest -q
+      - run: ruff check devops_agent tests examples
+      - run: pytest -q --cov --cov-report=term-missing
       - name: Agent dogfood - healthy app must be READY
-        run: python -m devops_agent run examples/healthy_app --out generated/
+        run: python -m devops_agent run examples/healthy_app --metrics-file agent.prom
       - name: Agent self-heals the broken app
         run: python -m devops_agent run examples/broken_app --auto-fix
-  docker:
+
+  # ------------------------------------------------------- generate assets
+  generate:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e .
+      - name: Generate every deployment target for the example service
+        run: |
+          cp -r examples/healthy_app app
+          python -m devops_agent generate app --name "$APP" --image "$APP"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: generated-app
+          path: app/
+          include-hidden-files: true
+
+  # ------------------------------------------------------ static validation
+  dockerfile-lint:
+    needs: generate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: generated-app
+          path: app
+      - uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: app/Dockerfile
+          failure-threshold: warning
+
+  kubernetes-validate:
+    needs: generate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: generated-app
+          path: app
+      - uses: azure/setup-helm@v4
+      - name: Install kubeconform
+        run: |
+          curl -fsSL "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" \
+            | tar xz -C /usr/local/bin kubeconform
+      - name: Raw manifests conform to the Kubernetes schema
+        run: kubeconform -strict -summary app/deploy/k8s/manifests.yaml
+      - name: Helm lint (strict)
+        run: helm lint --strict "app/deploy/helm/$APP"
+      - name: Rendered chart conforms to the Kubernetes schema
+        run: helm template ci "app/deploy/helm/$APP" | kubeconform -strict -summary
+
+  terraform-validate:
+    needs: generate
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app/deploy/terraform
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: generated-app
+          path: app
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.8
+      - run: terraform fmt -check -diff -recursive
+      - run: terraform init -backend=false -input=false
+      - run: terraform validate
+
+  security-scan:
+    needs: generate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: generated-app
+          path: app
+      - name: Trivy misconfiguration scan (Dockerfile, Kubernetes, Helm, Terraform)
+        uses: aquasecurity/trivy-action@0.29.0
+        with:
+          scan-type: config
+          scan-ref: app
+          severity: HIGH,CRITICAL
+          exit-code: "0"
+          format: table
+
+  # ---------------------------------------------- end-to-end on Kubernetes
+  e2e-kind:
+    needs: [generate, kubernetes-validate]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: generated-app
+          path: app
+      - name: Build the image from the GENERATED Dockerfile
+        run: docker build -t "$APP:ci" app
+      - name: Trivy image scan
+        uses: aquasecurity/trivy-action@0.29.0
+        with:
+          image-ref: inventory:ci
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "0"
+      - uses: helm/kind-action@v1
+        with:
+          cluster_name: ci
+      - run: kind load docker-image "$APP:ci" --name ci
+      - name: Deploy with the GENERATED Helm chart
+        run: |
+          helm install "$APP" "app/deploy/helm/$APP" \
+            --set image.repository="$APP" --set image.tag=ci --set image.pullPolicy=Never \
+            --set autoscaling.enabled=false --set replicaCount=2 \
+            --wait --timeout 3m
+          kubectl get deploy,po,svc,pdb,netpol -l "app.kubernetes.io/name=$APP" -o wide
+      - name: Pods run with the hardened security context
+        run: |
+          pod=$(kubectl get po -l "app.kubernetes.io/name=$APP" -o jsonpath='{.items[0].metadata.name}')
+          test "$(kubectl exec "$pod" -- id -u)" = "10001"
+          ! kubectl exec "$pod" -- touch /app/app.py 2>/dev/null   # file is owned by the app user, so only the read-only root FS blocks this
+      - name: helm test (in-cluster smoke test)
+        run: helm test "$APP" --logs
+      - name: Smoke test /healthz and /metrics through the Service
+        run: |
+          kubectl port-forward "svc/$APP" 8080:80 >/dev/null 2>&1 &
+          for i in $(seq 1 20); do curl -fsS localhost:8080/healthz && break; sleep 1; done
+          curl -fsS localhost:8080/widget
+          curl -fsS localhost:8080/metrics | tee metrics.txt
+          grep -q 'app_http_requests_total{handler="item",status="200"}' metrics.txt
+      - name: A broken release is rolled back automatically with zero downtime
+        run: |
+          if helm upgrade "$APP" "app/deploy/helm/$APP" --reuse-values \
+               --set image.tag=does-not-exist --atomic --wait --timeout 60s; then
+            echo "upgrade to a missing image unexpectedly succeeded"; exit 1
+          fi
+          helm history "$APP"
+          test "$(helm history "$APP" -o json | jq -r '.[-1].status')" = "deployed"
+          kubectl rollout status "deploy/$APP" --timeout 60s
+          test "$(kubectl get deploy "$APP" -o jsonpath='{.status.availableReplicas}')" = "2"
+      - name: Diagnostics on failure
+        if: failure()
+        run: |
+          kubectl get events --sort-by=.lastTimestamp | tail -40
+          kubectl describe po -l "app.kubernetes.io/name=$APP" | tail -80
+          kubectl logs -l "app.kubernetes.io/name=$APP" --tail=50 || true
+
+  # ---------------------------------------------------- the agent's own image
+  agent-image:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
       - run: docker build -t devops-agent .
-      - run: docker run --rm -v $PWD/examples/healthy_app:/repo devops-agent run /repo --no-install
+      - name: Containerised agent analyses a mounted repo
+        run: docker run --rm -v "$PWD/examples/healthy_app:/repo" devops-agent run /repo --no-install --targets docker
+      - name: Publish to GHCR (main only)
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        run: |
+          image="ghcr.io/$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')"
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker tag devops-agent "$image:${{ github.sha }}"
+          docker tag devops-agent "$image:latest"
+          docker push "$image:${{ github.sha }}"
+          docker push "$image:latest"

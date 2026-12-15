@@ -1,0 +1,48 @@
+name: devops-agent auto-fix PR
+# Runs the agent against a project folder. If it can repair the build, or the
+# project is missing deployment assets, it opens a pull request with the changes
+# and the readiness report as the PR body.
+#
+# Requires: Settings -> Actions -> General -> "Allow GitHub Actions to create and approve pull requests".
+on:
+  workflow_dispatch:
+    inputs:
+      path:
+        description: Project folder to analyse
+        default: examples/broken_app
+        required: true
+      targets:
+        description: Assets to generate when missing
+        default: docker,k8s,helm
+        required: true
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  autofix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e .
+      - name: Run the agent with --auto-fix --apply
+        id: agent
+        run: |
+          set +e
+          python -m devops_agent run "${{ inputs.path }}" --auto-fix --apply \
+            --targets "${{ inputs.targets }}" --report report.md --metrics-file agent.prom
+          echo "exit=$?" >> "$GITHUB_OUTPUT"
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: peter-evans/create-pull-request@v7
+        with:
+          branch: devops-agent/autofix-${{ github.run_id }}
+          title: "devops-agent: fix build and add deployment assets for ${{ inputs.path }}"
+          commit-message: "devops-agent: auto-fix ${{ inputs.path }}"
+          body-path: report.md
+          add-paths: ${{ inputs.path }}/**
+          labels: automated
+          delete-branch: true

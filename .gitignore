@@ -11,3 +11,6 @@ report.json
 generated/
 ci_run/
 runs/latest/
+.coverage
+*.prom
+app/
