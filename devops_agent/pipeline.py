@@ -62,15 +62,15 @@ ENTRYPOINT ["/app"]
 
 def github_actions(p: ProjectProfile, image: str = "ghcr.io/OWNER/APP") -> str:
     setup = {
-        "python": f"""      - uses: actions/setup-python@v5
+        "python": f"""      - uses: actions/setup-python@v7
         with:
           python-version: "{p.version}"
           cache: pip""",
-        "node": f"""      - uses: actions/setup-node@v4
+        "node": f"""      - uses: actions/setup-node@v7
         with:
           node-version: "{p.version}"
           cache: npm""",
-        "go": f"""      - uses: actions/setup-go@v5
+        "go": f"""      - uses: actions/setup-go@v7
         with:
           go-version: "{p.version}\"""",
     }[p.language]
@@ -87,7 +87,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 {setup}
 {install}
       - run: {' '.join(p.test)}
@@ -96,14 +96,14 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{{{ github.actor }}}}
           password: ${{{{ secrets.GITHUB_TOKEN }}}}
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@v7
         with:
           push: true
           tags: {image}:${{{{ github.sha }}}},{image}:latest
