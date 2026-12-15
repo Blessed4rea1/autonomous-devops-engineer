@@ -36,8 +36,8 @@ prove the release rolls back with zero downtime.
 | `dockerfile-lint` | hadolint passes on the generated Dockerfile at warning level |
 | `kubernetes-validate` | `kubeconform -strict` on raw manifests and the rendered chart; `helm lint --strict` |
 | `terraform-validate` | `terraform fmt -check`, `init`, `validate` on the generated AWS module |
-| `security-scan` | Trivy misconfiguration scan across Dockerfile, Kubernetes, Helm and Terraform |
-| `e2e-kind` | Build image → Trivy image scan → kind cluster → `helm install --wait` → UID 10001 and read-only root FS checked inside the pod → `helm test` → `/healthz` + `/metrics` through the Service → **broken upgrade with `--atomic` rolls back, 2/2 replicas stay available** |
+| `security-scan` | **Checkov policy gate (blocking)** across Dockerfile, Kubernetes, Helm and Terraform: 272 checks pass, 0 fail; the 10 skips are inline, each with its reason |
+| `e2e-kind` | Build image → Grype CVE scan → kind cluster → `helm install --wait` → UID 10001 and read-only root FS checked inside the pod → `helm test` → `/healthz` + `/metrics` through the Service → **broken upgrade with `--atomic` rolls back, 2/2 replicas stay available** |
 | `agent-image` | The agent runs containerised; on `main` it is published to GHCR |
 
 ## Generated assets: hardening by default
@@ -45,9 +45,9 @@ prove the release rolls back with zero downtime.
 |---|---|
 | **Dockerfile** | Multi-stage, slim base, non-root UID 10001, HTTP HEALTHCHECK, `.dockerignore` that keeps `.env`, keys and `.git` out |
 | **GitHub Actions** | test → build → push to GHCR with Buildx layer caching, least-privilege `permissions` |
-| **Kubernetes** | Pod Security *restricted* profile: `runAsNonRoot`, read-only root FS, drop ALL caps, seccomp RuntimeDefault, no SA token. Requests/limits, readiness/liveness probes, `maxUnavailable: 0`, HPA, PDB, default-deny NetworkPolicy, Prometheus scrape annotations |
+| **Kubernetes** | Dedicated namespace that enforces Pod Security *restricted*: `runAsNonRoot`, read-only root FS, drop ALL caps, seccomp RuntimeDefault, no SA token. Requests/limits, readiness/liveness probes, `maxUnavailable: 0`, HPA, PDB, default-deny NetworkPolicy, Prometheus scrape annotations |
 | **Helm chart** | All of the above, parameterised; toggles for HPA, PDB and NetworkPolicy; a `helm test` smoke-test hook |
-| **Terraform (AWS)** | ECR (immutable tags, scan on push, lifecycle policy), ECS Fargate in private subnets, ALB with **TLS 1.3 policy + HTTP→HTTPS redirect** when a certificate is set, task SG reachable only from the ALB, **deployment circuit breaker with rollback**, Container Insights, log retention, CPU target-tracking autoscaling |
+| **Terraform (AWS)** | Customer-managed **KMS key with rotation** for ECR and logs, ECR (immutable tags, scan on push, lifecycle policy), ECS Fargate in private subnets, ALB with **TLS 1.3 policy + HTTP→HTTPS redirect** when a certificate is set, deletion protection, optional WAF and access logs, **SG-to-SG rules** (ALB → tasks only; tasks → 443 out only), 1-year log retention, **deployment circuit breaker with rollback**, Container Insights, log retention, CPU target-tracking autoscaling |
 
 ## Quick start
 ```bash

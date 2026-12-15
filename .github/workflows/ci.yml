@@ -15,7 +15,6 @@ concurrency:
 env:
   APP: inventory
   KUBECONFORM_VERSION: v0.6.7
-  TRIVY_VERSION: v0.58.1
 
 jobs:
   # ---------------------------------------------------------------- unit
@@ -118,10 +117,12 @@ jobs:
         with:
           name: generated-app
           path: app
-      - name: Install Trivy (pinned)
-        run: curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sudo sh -s -- -b /usr/local/bin "$TRIVY_VERSION"
-      - name: Trivy misconfiguration scan (Dockerfile, Kubernetes, Helm, Terraform)
-        run: trivy config --severity HIGH,CRITICAL --exit-code 0 app
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install "checkov==3.*"
+      - name: Checkov policy scan (Dockerfile, Kubernetes, Helm, Terraform) - blocking
+        run: checkov -d app --compact --quiet --download-external-modules false
 
   # ---------------------------------------------- end-to-end on Kubernetes
   e2e-kind:
@@ -135,10 +136,14 @@ jobs:
           path: app
       - name: Build the image from the GENERATED Dockerfile
         run: docker build -t "$APP:ci" app
-      - name: Trivy image scan (fixable HIGH/CRITICAL CVEs)
-        run: |
-          curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sudo sh -s -- -b /usr/local/bin "$TRIVY_VERSION"
-          trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 0 "$APP:ci"
+      - name: Grype image CVE scan (report)
+        uses: anchore/scan-action@v6
+        with:
+          image: inventory:ci
+          severity-cutoff: high
+          only-fixed: true
+          fail-build: false
+          output-format: table
       - uses: helm/kind-action@v1
         with:
           cluster_name: ci

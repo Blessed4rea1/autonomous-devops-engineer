@@ -29,14 +29,17 @@ def _security_context() -> dict:
 
 
 def manifests(p: ProjectProfile, name: str, image: str, replicas: int = 2,
-              health_path: str = "/healthz") -> list[dict]:
+              health_path: str = "/healthz", namespace: str | None = None) -> list[dict]:
+    """``image`` should carry an immutable tag (e.g. the git SHA); CI substitutes the digest."""
     name = dns_name(name)
+    namespace = dns_name(namespace or name)
     port = p.port or DEFAULT_PORT
     labels = {"app.kubernetes.io/name": name, "app.kubernetes.io/managed-by": "devops-agent"}
     probe = {"httpGet": {"path": health_path, "port": "http"}, "periodSeconds": 10, "timeoutSeconds": 2}
     deployment = {
         "apiVersion": "apps/v1", "kind": "Deployment",
-        "metadata": {"name": name, "labels": labels},
+        "metadata": {"name": name, "namespace": namespace, "labels": labels,
+                     "annotations": {"checkov.io/skip1": "CKV_K8S_43=image digest is pinned by the CD pipeline"}},
         "spec": {
             "replicas": replicas,
             "revisionHistoryLimit": 5,
@@ -51,7 +54,7 @@ def manifests(p: ProjectProfile, name: str, image: str, replicas: int = 2,
                     "automountServiceAccountToken": False,
                     "securityContext": {"runAsNonRoot": True, "seccompProfile": {"type": "RuntimeDefault"}},
                     "containers": [{
-                        "name": name, "image": image, "imagePullPolicy": "IfNotPresent",
+                        "name": name, "image": image, "imagePullPolicy": "Always",
                         "ports": [{"name": "http", "containerPort": port}],
                         "env": [{"name": "PORT", "value": str(port)}],
                         "readinessProbe": {**probe, "initialDelaySeconds": 2},
@@ -66,20 +69,21 @@ def manifests(p: ProjectProfile, name: str, image: str, replicas: int = 2,
             },
         },
     }
-    service = {"apiVersion": "v1", "kind": "Service", "metadata": {"name": name, "labels": labels},
+    service = {"apiVersion": "v1", "kind": "Service",
+               "metadata": {"name": name, "namespace": namespace, "labels": labels},
                "spec": {"type": "ClusterIP", "selector": {"app.kubernetes.io/name": name},
                         "ports": [{"name": "http", "port": 80, "targetPort": "http"}]}}
     hpa = {"apiVersion": "autoscaling/v2", "kind": "HorizontalPodAutoscaler",
-           "metadata": {"name": name, "labels": labels},
+           "metadata": {"name": name, "namespace": namespace, "labels": labels},
            "spec": {"scaleTargetRef": {"apiVersion": "apps/v1", "kind": "Deployment", "name": name},
                     "minReplicas": replicas, "maxReplicas": max(replicas * 5, 3),
                     "metrics": [{"type": "Resource", "resource": {
                         "name": "cpu", "target": {"type": "Utilization", "averageUtilization": 70}}}]}}
     pdb = {"apiVersion": "policy/v1", "kind": "PodDisruptionBudget",
-           "metadata": {"name": name, "labels": labels},
+           "metadata": {"name": name, "namespace": namespace, "labels": labels},
            "spec": {"minAvailable": 1, "selector": {"matchLabels": {"app.kubernetes.io/name": name}}}}
     netpol = {"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
-              "metadata": {"name": name, "labels": labels},
+              "metadata": {"name": name, "namespace": namespace, "labels": labels},
               "spec": {"podSelector": {"matchLabels": {"app.kubernetes.io/name": name}},
                        "policyTypes": ["Ingress"],
                        "ingress": [{"ports": [{"protocol": "TCP", "port": port}]}]}}
@@ -87,7 +91,12 @@ def manifests(p: ProjectProfile, name: str, image: str, replicas: int = 2,
 
 
 def manifests_yaml(*args, **kwargs) -> str:
-    return yaml.safe_dump_all(manifests(*args, **kwargs), sort_keys=False)
+    docs = manifests(*args, **kwargs)
+    ns = {"apiVersion": "v1", "kind": "Namespace", "metadata": {
+        "name": docs[0]["metadata"]["namespace"],
+        "labels": {"pod-security.kubernetes.io/enforce": "restricted",
+                   "pod-security.kubernetes.io/enforce-version": "latest"}}}
+    return yaml.safe_dump_all([ns, *docs], sort_keys=False)
 
 
 # ----------------------------------------------------------------------- Helm

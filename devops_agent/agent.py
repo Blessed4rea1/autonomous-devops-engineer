@@ -65,6 +65,7 @@ class DevOpsAgent:
         self.src = os.path.abspath(root)
         self.name = k8s.dns_name(name or os.path.basename(self.src.rstrip(os.sep)))
         self.image = image or f"ghcr.io/OWNER/{self.name}"
+        self.tag = os.getenv("GITHUB_SHA", "")[:12] or "0.1.0"  # immutable tag, never "latest"
         self.targets = set(targets)
         self.auto_fix, self.allow_install = auto_fix, allow_install
         self.max_iterations, self.timeout = max_iterations, timeout
@@ -135,7 +136,7 @@ class DevOpsAgent:
         if "ci" in self.targets:
             a[".github/workflows/ci-cd.yml"] = pipeline.github_actions(prof, self.image)
         if "k8s" in self.targets:
-            a["deploy/k8s/manifests.yaml"] = k8s.manifests_yaml(prof, self.name, f"{self.image}:latest")
+            a["deploy/k8s/manifests.yaml"] = k8s.manifests_yaml(prof, self.name, f"{self.image}:{self.tag}")
         if "helm" in self.targets:
             a.update({f"deploy/helm/{k}": v for k, v in k8s.helm_chart(prof, self.name, self.image).items()})
         if "terraform" in self.targets:

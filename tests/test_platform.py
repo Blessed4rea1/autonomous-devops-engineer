@@ -34,9 +34,13 @@ def test_dns_name():
 
 def test_manifests_complete_and_parseable(prof):
     docs = list(yaml.safe_load_all(k8s.manifests_yaml(prof, "Inventory", "ghcr.io/me/inv:1")))
-    assert set(_kinds(docs)) == {"Deployment", "Service", "HorizontalPodAutoscaler",
-                                 "PodDisruptionBudget", "NetworkPolicy"}
+    kinds = _kinds(docs)
+    assert set(kinds) == {"Namespace", "Deployment", "Service", "HorizontalPodAutoscaler",
+                          "PodDisruptionBudget", "NetworkPolicy"}
     assert all(d["metadata"]["name"] == "inventory" for d in docs)
+    # the namespace enforces Pod Security "restricted", and nothing lands in "default"
+    assert kinds["Namespace"]["metadata"]["labels"]["pod-security.kubernetes.io/enforce"] == "restricted"
+    assert all(d["metadata"]["namespace"] == "inventory" for d in docs if d["kind"] != "Namespace")
 
 
 def test_deployment_meets_restricted_pod_security(prof):
@@ -87,10 +91,12 @@ def test_terraform_module(prof):
                           "terraform/outputs.tf", "terraform/terraform.tfvars.example"}
     main_tf, variables = files["terraform/main.tf"], files["terraform/variables.tf"]
     for must in ('scan_on_push = true', 'image_tag_mutability = "IMMUTABLE"', "deployment_circuit_breaker",
+                 'encryption_type = "KMS"', "enable_key_rotation = true", "referenced_security_group_id",
                  "rollback = true", 'assign_public_ip = false', "ELBSecurityPolicy-TLS13",
                  "readonlyRootFilesystem = true", "TargetTrackingScaling", "containerInsights"):
         assert must in " ".join(main_tf.split()), must
     assert 'default     = "inventory"' in variables and "default     = 8000" in variables
+    assert "0.0.0.0/0" not in main_tf.split('"task_https"')[0].split('"task_from_alb"')[1]  # tasks: ALB only
     # braces balance in every file (cheap syntax sanity; CI runs `terraform validate`)
     for text in files.values():
         assert text.count("{") == text.count("}")
