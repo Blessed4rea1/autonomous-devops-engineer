@@ -1,6 +1,8 @@
 """Generate deployment assets (Dockerfile, CI workflow, compose file) from a profile."""
 from __future__ import annotations
 
+import os
+
 from .detect import ProjectProfile
 
 
@@ -10,12 +12,18 @@ def dockerfile(p: ProjectProfile) -> str:
         health = (f'HEALTHCHECK --interval=30s --timeout=3s CMD python -c '
                   f'"import urllib.request; urllib.request.urlopen(\'http://127.0.0.1:{p.port}/\', timeout=2)"\n'
                   if p.port else "")
+        has_req = os.path.exists(os.path.join(p.root, "requirements.txt"))
+        # /install always exists, so the COPY below works even for dependency-free projects
+        deps = ("COPY requirements.txt ./\n"
+                "RUN mkdir -p /install && pip install --no-cache-dir --prefix=/install -r requirements.txt"
+                if has_req else
+                "COPY . .\n"
+                "RUN mkdir -p /install && pip install --no-cache-dir --prefix=/install .")
         return f"""# syntax=docker/dockerfile:1
 # --- build stage: install dependencies into an isolated prefix ---
 FROM python:{p.version}-slim AS build
 WORKDIR /app
-COPY requirements*.txt ./
-RUN pip install --no-cache-dir --prefix=/install -r requirements.txt
+{deps}
 # --- runtime stage: small, non-root ---
 FROM python:{p.version}-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1

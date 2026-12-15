@@ -229,3 +229,27 @@ def test_run_cli_writes_metrics_file(tmp_path):
     rc = main(["run", os.path.join(EX, "healthy_app"), "--no-install", "--metrics-file", str(mf),
                "--targets", "docker"])
     assert rc == 0 and "devops_agent_ready" in mf.read_text() and " 1\n" in mf.read_text()
+
+
+# ------------------------------------------------------- regressions found by CI
+def test_dockerfile_works_for_dependency_free_projects(tmp_path):
+    """CI caught this: with an empty requirements.txt pip creates no /install, so COPY --from failed."""
+    from devops_agent.pipeline import dockerfile
+    (tmp_path / "requirements.txt").write_text("")
+    (tmp_path / "app.py").write_text("print('hi')\n")
+    assert "mkdir -p /install" in dockerfile(detect(str(tmp_path)))
+    (tmp_path / "requirements.txt").unlink()
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "x"\n')
+    df = dockerfile(detect(str(tmp_path)))
+    assert "COPY requirements.txt" not in df and "pip install --no-cache-dir --prefix=/install ." in df
+
+
+def test_helm_chart_never_defaults_to_latest_and_supports_digest(prof):
+    files = k8s.helm_chart(prof, "inv", "ghcr.io/me/inv")
+    chart = yaml.safe_load(files["inv/Chart.yaml"])
+    values = yaml.safe_load(files["inv/values.yaml"])
+    assert chart["appVersion"] != "latest"
+    assert values["image"]["pullPolicy"] == "Always" and "digest" in values["image"]
+    assert "@{{ .Values.image.digest }}" in files["inv/templates/deployment.yaml"]
+    smoke = files["inv/templates/tests/smoke-test.yaml"]
+    assert "readOnlyRootFilesystem: true" in smoke and "automountServiceAccountToken: false" in smoke
