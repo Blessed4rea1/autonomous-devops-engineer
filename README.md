@@ -110,4 +110,4 @@ examples/       healthy, broken (missing dependency) and flaky demo apps
 - [ ] SBOM (Syft) + image signing (cosign) in the generated pipeline
 
 ## License
-MIT © Anfal Mohamoud
+MIT © Abdiqafar Mohamoud
