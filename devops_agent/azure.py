@@ -284,6 +284,8 @@ if [ -n "$(az containerapp list --resource-group "$group" --query "[?name=='$app
 fi
 
 parameters=(name="$app" image="$image" revisionSuffix="$suffix" liveRevision="$live" healthPath="$health")
+# Some subscriptions can't run Container Apps in the resource group's own region.
+[ -z "${LOCATION:-}" ] || parameters+=(location="$LOCATION")
 if [ "$mode" = "--preview" ]; then
   az deployment group what-if --resource-group "$group" --template-file "$here/main.bicep" \\
     --parameters "${parameters[@]}"
@@ -367,6 +369,8 @@ export RESOURCE_GROUP=__NAME__-rg
 ./deploy.sh ghcr.io/OWNER/__NAME__:TAG --preview    # shows the changes, makes none
 ./deploy.sh ghcr.io/OWNER/__NAME__:TAG
 ```
+
+If Azure answers `MaxNumberOfEnvironmentsInSubExceeded`, your subscription can't run Container Apps in that region. Set `LOCATION` to another allowed one and preview again. Keep it the same for later releases.
 
 The new revision first gets its own address and no users. If its health check fails, it is switched off and the old one keeps all the traffic. The image must be public.
 
