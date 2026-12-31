@@ -34,6 +34,7 @@ ignore = ["E731"]  # small lambdas in tests are fine
 
 [tool.ruff.lint.per-file-ignores]
 "devops_agent/terraform.py" = ["E501"]  # long lines are HCL inside template strings
+"devops_agent/azure.py" = ["E501"]  # long lines are Bicep and Markdown inside template strings
 
 [tool.coverage.run]
 source = ["devops_agent"]

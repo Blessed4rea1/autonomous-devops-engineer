@@ -1,0 +1,105 @@
+# Checks the generated Azure files on every pull request. Deploys only when you start it by hand
+# on main, and then waits for approval in the `azure` environment.
+name: Azure
+
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      preview_only:
+        description: Show what would change, and change nothing
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+env:
+  BICEP_VERSION: v0.50.24
+  BICEP_SHA256: 34ed5bae619f0f3ed2a131ea8b297a4a7236ca848ff31118a36732b52885a01f
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
+        with:
+          python-version: "3.12"
+      - run: pip install -e .
+      - run: python -m devops_agent generate examples/healthy_app --name inventory --targets azure --out app
+      - name: Install Bicep
+        run: |
+          curl -fsSL -o bicep "https://github.com/Azure/bicep/releases/download/$BICEP_VERSION/bicep-linux-x64"
+          echo "$BICEP_SHA256  bicep" | sha256sum --check
+          sudo install bicep /usr/local/bin/bicep
+      - run: bicep build app/deploy/azure/main.bicep --stdout > /dev/null
+      - run: bicep build app/deploy/azure/bootstrap.bicep --stdout > /dev/null
+      - run: shellcheck app/deploy/azure/deploy.sh
+
+  image:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.push.outputs.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
+        with:
+          python-version: "3.12"
+      - run: pip install -e .
+      - run: |
+          cp -r examples/healthy_app app
+          python -m devops_agent generate examples/healthy_app --name inventory --targets docker --out app
+      - id: push
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/inventory-demo:$GITHUB_SHA"
+          docker build -t "$image" app
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$image"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    needs: image
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: azure
+    concurrency:
+      group: azure
+    permissions:
+      contents: read
+      id-token: write  # to sign in to Azure without a password
+    env:
+      RESOURCE_GROUP: inventory-rg
+      IMAGE: ${{ needs.image.outputs.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
+        with:
+          python-version: "3.12"
+      - run: pip install -e .
+      - run: python -m devops_agent generate examples/healthy_app --name inventory --targets azure --out app
+      - uses: azure/login@d15488eb7f3005571fa6967c48811bf2fe576819  # v3.1.1
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Preview
+        run: app/deploy/azure/deploy.sh "$IMAGE" --preview
+      - name: Deploy, check, then move the users
+        if: ${{ !inputs.preview_only }}
+        run: app/deploy/azure/deploy.sh "$IMAGE"

@@ -10,8 +10,8 @@ import tempfile
 import time
 from dataclasses import dataclass, field
 
+from . import azure, k8s, llm, pipeline, terraform
 from . import diagnose as dx
-from . import k8s, llm, pipeline, terraform
 from .detect import ProjectProfile, detect
 
 
@@ -61,7 +61,7 @@ def _run(name, cmd, cwd, timeout=600) -> Step:
 class DevOpsAgent:
     def __init__(self, root: str, auto_fix: bool = False, allow_install: bool = True,
                  max_iterations: int = 3, timeout: int = 600, name: str | None = None,
-                 image: str | None = None, targets: tuple = ("docker", "ci", "k8s", "helm", "terraform")):
+                 image: str | None = None, targets: tuple = ("docker", "ci", "k8s", "helm", "terraform", "azure")):
         self.src = os.path.abspath(root)
         self.name = k8s.dns_name(name or os.path.basename(self.src.rstrip(os.sep)))
         self.image = image or f"ghcr.io/OWNER/{self.name}"
@@ -141,6 +141,8 @@ class DevOpsAgent:
             a.update({f"deploy/helm/{k}": v for k, v in k8s.helm_chart(prof, self.name, self.image).items()})
         if "terraform" in self.targets:
             a.update({f"deploy/{k}": v for k, v in terraform.ecs_fargate(prof, self.name).items()})
+        if "azure" in self.targets:
+            a.update({f"deploy/{k}": v for k, v in azure.container_apps(prof, self.name).items()})
         return a
 
     def apply(self, res: Outcome, include_artifacts: bool = True) -> list[str]:
