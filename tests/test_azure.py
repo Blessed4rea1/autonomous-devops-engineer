@@ -94,6 +94,13 @@ def test_a_bad_release_never_gets_users(deploy):
     assert "traffic set" not in log and "revision deactivate" in log and "--revision inventory--r1" in log
 
 
+def test_the_region_can_differ_from_the_resource_group(deploy, monkeypatch):
+    monkeypatch.delenv("LOCATION", raising=False)
+    assert "location=" not in deploy("--preview")[1]
+    monkeypatch.setenv("LOCATION", "belgiumcentral")
+    assert "location=belgiumcentral" in deploy("--preview")[1]
+
+
 def test_split_traffic_stops_the_release(deploy):
     done, log = deploy(live="split")
     assert done.returncode == 1 and "deployment group create" not in log
