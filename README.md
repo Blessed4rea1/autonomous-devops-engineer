@@ -63,7 +63,11 @@ GitHub sign in without a stored password, with rights on one resource group. The
 and runs at most one replica by default. [`azure.yml`](.github/workflows/azure.yml) deploys the example
 service, only when started by hand and approved.
 
-**Status: validated, not yet deployed to a real subscription.** The generated `README.md` has the cost,
+**Status: live.** The example service was first deployed on 1 January 2027 by
+[this approved run](https://github.com/Blessed4rea1/autonomous-devops-engineer/actions/runs/53055705592):
+[ask whether widgets are in stock](https://inventory.blackmeadow-9e68a139.belgiumcentral.azurecontainerapps.io/widget).
+The first answer can take a while because the service sleeps when nobody uses it. Blocking an unhealthy
+release has been tested only against the stand-in, not in Azure yet. The generated `README.md` has the cost,
 setup and removal steps.
 
 ## Quick start
