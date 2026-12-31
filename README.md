@@ -7,7 +7,7 @@ An agent that does the routine work of a platform engineer. Point it at a reposi
 **detects the stack, builds and tests it, diagnoses failures from the logs, repairs what it safely
 can, and identifies flaky tests**. It then generates a full, hardened delivery path:
 
-**Dockerfile → GitHub Actions CI/CD → Kubernetes manifests → Helm chart → Terraform for AWS ECS Fargate**
+**Dockerfile → GitHub Actions CI/CD → Kubernetes manifests → Helm chart → Terraform for AWS ECS Fargate → Bicep for Azure Container Apps**
 
 Each generated asset is **proven in CI, not just generated**. Every push builds the example service
 from the generated Dockerfile, deploys it to a real Kubernetes cluster (kind) with the generated Helm
@@ -16,7 +16,7 @@ prove the release rolls back with zero downtime.
 
 ## The loop
 ```
- detect ─▶ install ─▶ test ──pass──▶ generate: Docker · CI/CD · K8s · Helm · Terraform ─▶ READY
+ detect ─▶ install ─▶ test ──pass──▶ generate: Docker · CI/CD · K8s · Helm · Terraform · Bicep ─▶ READY
                         │                                                │
                       fail                                    --apply ──▶ PR via auto-fix workflow
                         ▼
@@ -32,10 +32,11 @@ prove the release rolls back with zero downtime.
 ## What CI proves on every push
 | Job | Proof |
 |---|---|
-| `test` | ruff lint, 35 unit tests, **coverage gate ≥ 85%** (currently ~91%), agent dogfooding |
+| `test` | ruff lint, unit tests, **coverage gate ≥ 85%** (currently ~91%), agent dogfooding |
 | `dockerfile-lint` | hadolint passes on the generated Dockerfile at warning level |
 | `kubernetes-validate` | `kubeconform -strict` on raw manifests and the rendered chart; `helm lint --strict` |
 | `terraform-validate` | `terraform fmt -check`, `init`, `validate` on the generated AWS module |
+| `Azure / validate` | `bicep build` on the generated Azure files and `shellcheck` on the release script. Its decisions are unit-tested against a stand-in for Azure |
 | `security-scan` | **Checkov policy gate (blocking)** across Dockerfile, Kubernetes, Helm and Terraform: 272 checks pass, 0 fail; the 10 skips are inline, each with its reason |
 | `e2e-kind` | Build image → Grype CVE scan → kind cluster → `helm install --wait` → UID 10001 and read-only root FS checked inside the pod → `helm test` → `/healthz` + `/metrics` through the Service → **broken upgrade with `--atomic` rolls back, 2/2 replicas stay available** |
 | `agent-image` | The agent runs containerised; on `main` it is published to GHCR |
@@ -48,6 +49,22 @@ prove the release rolls back with zero downtime.
 | **Kubernetes** | Dedicated namespace that enforces Pod Security *restricted*: `runAsNonRoot`, read-only root FS, drop ALL caps, seccomp RuntimeDefault, no SA token. Requests/limits, readiness/liveness probes, `maxUnavailable: 0`, HPA, PDB, default-deny NetworkPolicy, Prometheus scrape annotations |
 | **Helm chart** | All of the above, parameterised; toggles for HPA, PDB and NetworkPolicy; a `helm test` smoke-test hook |
 | **Terraform (AWS)** | Customer-managed **KMS key with rotation** for ECR and logs, ECR (immutable tags, scan on push, lifecycle policy), ECS Fargate in private subnets, ALB with **TLS 1.3 policy + HTTP→HTTPS redirect** when a certificate is set, deletion protection, optional WAF and access logs, **SG-to-SG rules** (ALB → tasks only; tasks → 443 out only), 1-year log retention, **deployment circuit breaker with rollback**, Container Insights, log retention, CPU target-tracking autoscaling |
+
+## Azure: a release gets users only after it is healthy
+```mermaid
+flowchart LR
+    A[New image] --> B[New revision<br>own address, no users]
+    B --> C{Health check}
+    C -->|passes| D[All traffic moves to it]
+    C -->|fails| E[Switched off<br>old revision keeps the users]
+```
+The `azure` target generates Bicep for Container Apps, a release script and a one-time setup that lets
+GitHub sign in without a stored password, with rights on one resource group. The service scales to zero
+and runs at most one replica by default. [`azure.yml`](.github/workflows/azure.yml) deploys the example
+service, only when started by hand and approved.
+
+**Status: validated, not yet deployed to a real subscription.** The generated `README.md` has the cost,
+setup and removal steps.
 
 ## Quick start
 ```bash
@@ -69,6 +86,8 @@ helm install inventory generated/deploy/helm/inventory --set image.tag=$GIT_SHA
 # AWS
 cd generated/deploy/terraform && cp terraform.tfvars.example terraform.tfvars   # fill in VPC/subnets
 terraform init && terraform plan
+# Azure
+RESOURCE_GROUP=inventory-rg generated/deploy/azure/deploy.sh ghcr.io/me/inventory:TAG --preview
 ```
 
 ## Auto-fix pull requests
@@ -99,6 +118,7 @@ devops_agent/
   pipeline.py   Dockerfile, .dockerignore, GitHub Actions, compose
   k8s.py        hardened manifests + Helm chart
   terraform.py  AWS ECS Fargate root module
+  azure.py      Azure Container Apps in Bicep, release script
   metrics.py    Prometheus exposition + Pushgateway
 examples/       healthy, broken (missing dependency) and flaky demo apps
 ```

@@ -40,7 +40,7 @@ def report(o: Outcome) -> str:
     return "\n".join(lines) + "\n"
 
 
-TARGETS = ("docker", "ci", "k8s", "helm", "terraform")
+TARGETS = ("docker", "ci", "k8s", "helm", "terraform", "azure")
 
 
 def _write(out_dir, files):
@@ -49,6 +49,8 @@ def _write(out_dir, files):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w") as fh:
             fh.write(text)
+        if rel.endswith(".sh"):
+            os.chmod(path, 0o755)
 
 
 def main(argv=None) -> int:
