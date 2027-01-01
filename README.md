@@ -66,8 +66,12 @@ service, only when started by hand and approved.
 **Status: live.** The example service was first deployed by
 [this approved run](https://github.com/Blessed4rea1/autonomous-devops-engineer/actions/runs/53055705592):
 [ask whether widgets are in stock](https://inventory.blackmeadow-9e68a139.belgiumcentral.azurecontainerapps.io/widget).
-The first answer can take a while because the service sleeps when nobody uses it. Blocking an unhealthy
-release has been tested only against the stand-in, not in Azure yet. The generated `README.md` has the cost,
+The first answer can take a minute or more because the service sleeps when nobody uses it.
+
+**A broken release was refused in Azure.** [This run](https://github.com/Blessed4rea1/autonomous-devops-engineer/actions/runs/53059741560)
+released a version whose health check always fails. It got no users, and the live service answered all 98
+requests sent during the release. To repeat it, start the workflow with `broken_release` on and
+`preview_only` off. The generated `README.md` has the cost,
 setup and removal steps.
 
 ## Quick start
