@@ -74,6 +74,12 @@ requests sent during the release. To repeat it, start the workflow with `broken_
 `preview_only` off. The generated `README.md` has the cost,
 setup and removal steps.
 
+### A model in Azure, only when asked for
+`--targets azure-model` generates a pay-per-token gpt-oss-120b resource. It has no API keys, a small token limit
+and two identities: one that may make the resource and one that may only call the model.
+[`azure-model.yml`](.github/workflows/azure-model.yml) previews it by default and runs only when started by hand
+and approved. **Status: templates only.** They compile and their script is tested, but nothing has been made in Azure.
+
 ## Quick start
 ```bash
 pip install -e .[dev]
@@ -127,6 +133,7 @@ devops_agent/
   k8s.py        hardened manifests + Helm chart
   terraform.py  AWS ECS Fargate root module
   azure.py      Azure Container Apps in Bicep, release script
+  azure_model.py  a pay-per-token model in Bicep, only when asked for
   metrics.py    Prometheus exposition + Pushgateway
 examples/       healthy, broken (missing dependency) and flaky demo apps
 ```

@@ -35,6 +35,7 @@ jobs:
           python-version: "3.12"
       - run: pip install -e .
       - run: python -m devops_agent generate examples/healthy_app --name inventory --targets azure --out app
+      - run: python -m devops_agent generate examples/healthy_app --name model --targets azure-model --out model
       - name: Install Bicep
         run: |
           curl -fsSL -o bicep "https://github.com/Azure/bicep/releases/download/$BICEP_VERSION/bicep-linux-x64"
@@ -42,7 +43,12 @@ jobs:
           sudo install bicep /usr/local/bin/bicep
       - run: bicep build app/deploy/azure/main.bicep --stdout > /dev/null
       - run: bicep build app/deploy/azure/bootstrap.bicep --stdout > /dev/null
-      - run: shellcheck app/deploy/azure/deploy.sh scripts/broken_release_drill.sh
+      - name: Build the model's templates, and check what they must not lose
+        run: |
+          for file in main access bootstrap; do bicep build "model/deploy/azure-model/$file.bicep" --outfile "$file.json"; done
+          jq -e '[.resources[] | select(.type == "Microsoft.CognitiveServices/accounts") | .properties.disableLocalAuth] == [true]' main.json
+          jq -e '[.resources[] | select(.type | test("roleAssignments"))] == [] and .parameters.capacity.maxValue == 10' main.json
+      - run: shellcheck app/deploy/azure/deploy.sh model/deploy/azure-model/deploy.sh scripts/broken_release_drill.sh
 
   image:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'

@@ -41,6 +41,7 @@ def report(o: Outcome) -> str:
 
 
 TARGETS = ("docker", "ci", "k8s", "helm", "terraform", "azure")
+ON_REQUEST = ("azure-model",)  # costs money with every use, so never made unless named
 
 
 def _write(out_dir, files):
@@ -65,7 +66,7 @@ def main(argv=None) -> int:
         x.add_argument("--name", help="service name (default: directory name)")
         x.add_argument("--image", help="image repository, e.g. ghcr.io/me/app")
         x.add_argument("--targets", default=",".join(TARGETS),
-                       help=f"comma-separated subset of {','.join(TARGETS)}")
+                       help=f"comma-separated subset of {','.join(TARGETS)}, or {','.join(ON_REQUEST)}")
     r.add_argument("--auto-fix", action="store_true", help="apply safe automatic fixes (scratch copy)")
     r.add_argument("--apply", action="store_true",
                    help="write fixes + missing assets into the real repo (for the auto-fix PR bot)")
@@ -84,7 +85,7 @@ def main(argv=None) -> int:
         return 1 if ds else 0
 
     targets = tuple(t.strip() for t in a.targets.split(",") if t.strip())
-    unknown = set(targets) - set(TARGETS)
+    unknown = set(targets) - set(TARGETS + ON_REQUEST)
     if unknown:
         ap.error(f"unknown targets: {sorted(unknown)}")
     agent = DevOpsAgent(a.path, auto_fix=getattr(a, "auto_fix", False),
