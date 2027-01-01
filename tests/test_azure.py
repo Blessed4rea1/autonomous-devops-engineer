@@ -18,6 +18,7 @@ AZ = """#!/usr/bin/env bash
 echo "$*" >> "$LOG"
 case "$*" in
   "containerapp list"*) [ -z "$LIVE" ] || echo inventory ;;
+  "containerapp show"*) echo inventory.example ;;
   "containerapp ingress traffic show"*) [ "$LIVE" = split ] || echo "$LIVE" ;;
   *outputs.candidateUrl*) echo https://candidate.example ;;
   *outputs.revision*) echo inventory--r1 ;;
@@ -109,3 +110,28 @@ def test_split_traffic_stops_the_release(deploy):
 def test_preview_changes_nothing(deploy):
     done, log = deploy("--preview", live="inventory--r0")
     assert done.returncode == 0 and "what-if" in log and "group create" not in log
+
+
+DRILL = os.path.join(os.path.dirname(__file__), "..", "scripts", "broken_release_drill.sh")
+# The users' address and the new version's address can fail separately.
+DRILL_CURL = """#!/usr/bin/env bash
+case "$*" in
+  *candidate.example*) [ "$CANDIDATE" = healthy ] ;;
+  *--write-out*) echo "$USERS" ;;
+esac
+"""
+
+
+@pytest.mark.parametrize("candidate, users, passes", [
+    ("broken", "200", True),
+    ("healthy", "200", False),  # the release was accepted
+    ("broken", "503", False),   # the release was refused, but users noticed
+])
+def test_the_broken_release_drill(deploy, tmp_path, candidate, users, passes):
+    (tmp_path / "curl").write_text(DRILL_CURL)
+    env = {**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}", "LOG": str(tmp_path / "log"),
+           "LIVE": "inventory--r0", "CANDIDATE": candidate, "USERS": users, "RESOURCE_GROUP": "rg",
+           "ATTEMPTS": "2", "PAUSE": "0.3", "REVISION_SUFFIX": "r1"}
+    done = subprocess.run([DRILL, "ghcr.io/me/app:broken", str(tmp_path / "deploy" / "azure" / "deploy.sh")],
+                          env=env, capture_output=True, text=True, timeout=30)
+    assert (done.returncode == 0) is passes, done.stdout + done.stderr

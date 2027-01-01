@@ -10,6 +10,10 @@ on:
         description: Show what would change, and change nothing
         type: boolean
         default: true
+      broken_release:
+        description: Release a version that always fails its health check, to prove that users never reach it
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -38,7 +42,7 @@ jobs:
           sudo install bicep /usr/local/bin/bicep
       - run: bicep build app/deploy/azure/main.bicep --stdout > /dev/null
       - run: bicep build app/deploy/azure/bootstrap.bicep --stdout > /dev/null
-      - run: shellcheck app/deploy/azure/deploy.sh
+      - run: shellcheck app/deploy/azure/deploy.sh scripts/broken_release_drill.sh
 
   image:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
@@ -61,11 +65,17 @@ jobs:
       - run: |
           cp -r examples/healthy_app app
           python -m devops_agent generate examples/healthy_app --name inventory --targets docker --out app
+      - name: Break the health check
+        if: inputs.broken_release
+        run: |
+          sed -i "s/_send(200, '{\"status\": \"ok\"}'/_send(500, '{\"status\": \"broken\"}'/" app/app.py
+          grep -q '_send(500' app/app.py
       - id: push
         env:
           TOKEN: ${{ github.token }}
+          SUFFIX: ${{ inputs.broken_release && '-broken' || '' }}
         run: |
-          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/inventory-demo:$GITHUB_SHA"
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/inventory-demo:$GITHUB_SHA$SUFFIX"
           docker build --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" -t "$image" app
           echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker push "$image"
@@ -102,5 +112,10 @@ jobs:
       - name: Preview
         run: app/deploy/azure/deploy.sh "$IMAGE" --preview
       - name: Deploy, check, then move the users
-        if: ${{ !inputs.preview_only }}
+        if: ${{ !inputs.preview_only && !inputs.broken_release }}
         run: app/deploy/azure/deploy.sh "$IMAGE"
+      - name: Prove that a broken release never reaches the users
+        if: ${{ !inputs.preview_only && inputs.broken_release }}
+        env:
+          ATTEMPTS: 10
+        run: scripts/broken_release_drill.sh "$IMAGE" app/deploy/azure/deploy.sh
