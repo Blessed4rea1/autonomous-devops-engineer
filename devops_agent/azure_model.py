@@ -190,7 +190,7 @@ _README = """# A model in Azure, paid by the token
 
 `main.bicep` makes the resource and the model, and `deploy.sh` runs it. The owner runs `bootstrap.bicep` once to let GitHub do that, and `access.bicep` once to say who may call the model.
 
-**This has never been run.** Azure lists the model for student subscriptions, but only making it shows whether yours may have it.
+These templates worked on an Azure for Students subscription in Germany West Central on 2 January 2027. Yours may still be refused: only making the model shows that.
 
 ## Cost
 
