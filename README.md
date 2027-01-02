@@ -78,7 +78,9 @@ setup and removal steps.
 `--targets azure-model` generates a pay-per-token gpt-oss-120b resource. It has no API keys, a small token limit
 and two identities: one that may make the resource and one that may only call the model.
 [`azure-model.yml`](.github/workflows/azure-model.yml) previews it by default and runs only when started by hand
-and approved. **Status: templates only.** They compile and their script is tested, but nothing has been made in Azure.
+and approved. It has been used once, on 2 January 2027: [previewed](https://github.com/Blessed4rea1/autonomous-devops-engineer/actions/runs/53229475254),
+then [created](https://github.com/Blessed4rea1/autonomous-devops-engineer/actions/runs/53229730308) after approval. The model then answered
+[one benchmark](https://github.com/Blessed4rea1/ai-model-benchmark/blob/main/results/CLOUD_LLM_REPORT.md) for about a tenth of a US cent.
 
 ## Quick start
 ```bash
