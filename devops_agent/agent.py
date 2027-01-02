@@ -10,7 +10,7 @@ import tempfile
 import time
 from dataclasses import dataclass, field
 
-from . import azure, k8s, llm, pipeline, terraform
+from . import azure, azure_model, k8s, llm, pipeline, terraform
 from . import diagnose as dx
 from .detect import ProjectProfile, detect
 
@@ -143,6 +143,8 @@ class DevOpsAgent:
             a.update({f"deploy/{k}": v for k, v in terraform.ecs_fargate(prof, self.name).items()})
         if "azure" in self.targets:
             a.update({f"deploy/{k}": v for k, v in azure.container_apps(prof, self.name).items()})
+        if "azure-model" in self.targets:
+            a.update({f"deploy/{k}": v for k, v in azure_model.model(self.name).items()})
         return a
 
     def apply(self, res: Outcome, include_artifacts: bool = True) -> list[str]:

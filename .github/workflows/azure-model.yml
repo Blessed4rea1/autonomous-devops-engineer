@@ -1,0 +1,65 @@
+# Previews or makes the model's resource in Azure. Every token used afterwards costs money, so it runs only
+# when you start it by hand on main, and then waits for your approval in the environment `azure-model`.
+name: Azure model
+
+on:
+  workflow_dispatch:
+    inputs:
+      preview_only:
+        description: Show what would change, and change nothing
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: azure-model
+
+jobs:
+  approval:
+    name: Check that a person must approve
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    steps:
+      # GitHub makes an environment that doesn't exist yet, and that one asks nobody.
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          reviewers=$(gh api "repos/$GITHUB_REPOSITORY/environments/azure-model" \
+            --jq '[.protection_rules[] | select(.type == "required_reviewers") | .reviewers[]] | length')
+          [ "$reviewers" -gt 0 ] || { echo "The environment azure-model has no required reviewer." >&2; exit 1; }
+
+  model:
+    needs: approval
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: azure-model
+    permissions:
+      contents: read
+      id-token: write  # to sign in to Azure without a password
+    env:
+      RESOURCE_GROUP: model-rg
+      LOCATION: germanywestcentral
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
+        with:
+          python-version: "3.12"
+      - run: pip install -e .
+      - run: python -m devops_agent generate examples/healthy_app --name model --targets azure-model --out model
+      - uses: azure/login@d15488eb7f3005571fa6967c48811bf2fe576819  # v3.1.1
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Preview
+        run: model/deploy/azure-model/deploy.sh --preview
+      - name: Make or change it
+        if: ${{ !inputs.preview_only }}
+        run: model/deploy/azure-model/deploy.sh --deploy
